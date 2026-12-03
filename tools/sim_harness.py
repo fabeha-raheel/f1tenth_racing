@@ -37,11 +37,13 @@ if os.environ.get("HARNESS_PARAMS"):
     _drv.Params = _patched
 
 
-def run(track_dir, mode, data_dir, max_time=300.0, laps=3, period=3, delay=2, verbose=True, trace=None, start=None):
+def run(track_dir, mode, data_dir, max_time=300.0, laps=3, verbose=True, trace=None, start=None,
+        plan_every=5, plan_delay=0.03, fast_delay=1):
+    """Like the platform: physics at 100 Hz; the 100 Hz tracking loop sees the state after each
+    step and its command acts fast_delay steps later; the planning loop runs every plan_every steps
+    and its result becomes usable plan_delay s later."""
     sim = gymenv.Sim(track_dir, start=start)
-    t_log = []
-    drv = Driver(mode, data_dir, log=lambda s: t_log.append(s) or (verbose and print(f"[{sim.t:7.2f}] {s}")),
-                 threaded=False)
+    drv = Driver(mode, data_dir, log=lambda s: verbose and print(f"[{sim.t:7.2f}] {s}"), threaded=False)
     pending = []                 # (apply_step, steer, speed)
     steer, speed = 0.0, 0.0
     step = 0
@@ -49,22 +51,27 @@ def run(track_dir, mode, data_dir, max_time=300.0, laps=3, period=3, delay=2, ve
     lap_marks = []
     coll = 0
     in_coll = False
-    t_ctrl = []
+    t_fast, t_plan = [], []
     vmax = 0.0
     while sim.t < max_time:
         st = sim.state()
-        if step % period == 0:
-            drv.on_odom(st["x"], st["y"], st["yaw"], st["vx"], st["vy"], st["r"], sim.t)
+        drv.on_odom(st["x"], st["y"], st["yaw"], st["vx"], st["vy"], st["r"], sim.t)
+        if step % 2 == 0:
             drv.on_scan(st["scan"], sim.angles, 25.0, sim.t)
-            drv.on_collision(st["collision"])
+        drv.on_collision(st["collision"])
+        if step % plan_every == 0:
             t0 = time.perf_counter()
-            cmd = drv.step(sim.t)
-            t_ctrl.append(time.perf_counter() - t0)
-            pending.append((step + delay, cmd[0], cmd[1]))
-            if trace is not None:
-                trace.append((sim.t, st["x"], st["y"], st["v"], cmd[0], cmd[1], drv.info.get("err", 0.0),
-                              drv.info.get("vref", 0.0), drv.state == "RACE", float(np.arctan2(st["vy"], st["vx"])),
-                              float(st["collision"]), drv.info.get("clr", 9.0)))
+            drv.plan(sim.t, plan_delay)
+            t_plan.append(time.perf_counter() - t0)
+        t0 = time.perf_counter()
+        cmd = drv.step(sim.t)
+        t_fast.append(time.perf_counter() - t0)
+        pending.append((step + fast_delay, cmd[0], cmd[1]))
+        if trace is not None:
+            trace.append((sim.t, st["x"], st["y"], st["v"], cmd[0], cmd[1], drv.info.get("err", 0.0),
+                          drv.info.get("vref", 0.0), drv.state == "RACE", float(np.arctan2(st["vy"], st["vx"])),
+                          float(st["collision"]), drv.info.get("clr", 9.0), drv.a_cmd, drv.info.get("de", 0.0),
+                          drv.info.get("dv", 0.0)))
         while pending and pending[0][0] <= step:
             _, steer, speed = pending.pop(0)
         sim.step(steer, speed)
@@ -81,14 +88,14 @@ def run(track_dir, mode, data_dir, max_time=300.0, laps=3, period=3, delay=2, ve
             lap_prev = lc
             if verbose:
                 print(f"[{sim.t:7.2f}] === official lap {lc} ({lap_marks[-1]:.2f} s)")
-            if lc >= laps + 0:
+            if lc >= laps:
                 break
     times = lap_marks
-    res = dict(mode=mode, laps=lap_prev, lap_times=[round(float(t), 2) for t in times],
-               total=round(float(sum(times)), 2), collisions=coll,
-               t_end=round(sim.t, 1), vmax=round(vmax, 1),
-               ctrl_ms_mean=round(1000 * float(np.mean(t_ctrl)), 1), ctrl_ms_p95=round(1000 * float(np.percentile(t_ctrl, 95)), 1))
-    return res
+    return dict(mode=mode, laps=lap_prev, lap_times=[round(float(t), 2) for t in times],
+                total=round(float(sum(times)), 2), collisions=coll, t_end=round(sim.t, 1), vmax=round(vmax, 1),
+                fast_ms_p95=round(1000 * float(np.percentile(t_fast, 95)), 2),
+                plan_ms_mean=round(1000 * float(np.mean(t_plan)), 1),
+                plan_ms_p95=round(1000 * float(np.percentile(t_plan, 95)), 1))
 
 
 def main():

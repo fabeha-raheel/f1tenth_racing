@@ -32,8 +32,9 @@ class ReactivePlanner:
         self._g = {}
         self.last_pts = None
 
-    def path(self, grid, hint=None):
-        """Body-frame (base_link) path points from the car, or None."""
+    def path(self, grid, hint=None, visited=None):
+        """Body-frame (base_link) path points from the car, or None. visited: body-frame points of
+        track already driven; targets near them are avoided (never turn around onto old track)."""
         p = self.p
         clr = grid.dist.data[::2, ::2]
         nx, ny = clr.shape
@@ -69,6 +70,10 @@ class ReactivePlanner:
         score = np.where(ok, dist, -1e9) - 6.0 * np.maximum(-X, 0.0) + 1.0 * np.minimum(flat, 1.0)
         if hint is not None:
             score = score + 1.5 * (X * math.cos(hint) + Y * math.sin(hint))
+        if visited is not None and len(visited):
+            from scipy.spatial import cKDTree
+            dv, _ = cKDTree(visited).query(np.column_stack([X, Y]), distance_upper_bound=2.0)
+            score = score - 30.0 * (dv < 2.0)
         tgt = int(np.argmax(score))
         chain = [tgt]
         while chain[-1] != start and pred[chain[-1]] >= 0 and len(chain) < 3000:
@@ -88,8 +93,8 @@ class ReactivePlanner:
         sg = np.arange(0.0, total + 1e-6, 0.2)
         return np.column_stack([np.interp(sg, s, pts[:, 0]), np.interp(sg, s, pts[:, 1])])
 
-    def reference(self, grid, v_max, hint=None):
-        pts = self.path(grid, hint)
+    def reference(self, grid, v_max, hint=None, visited=None):
+        pts = self.path(grid, hint, visited)
         if pts is None:
             return None
         p = self.p
@@ -99,8 +104,8 @@ class ReactivePlanner:
         field = PathField(pts, False, grid.x0, grid.y0, grid.nx, grid.ny, grid.res, frame=grid.pose,
                           max_dist=4.0)
         th = field.psi
-        kap = np.abs(np.gradient(np.unwrap(th))) / 0.2
-        kap = gaussian_filter1d(kap, 2.0, mode="nearest")
+        kap_s = gaussian_filter1d(np.gradient(np.unwrap(th)) / 0.2, 2.0, mode="nearest")
+        kap = np.abs(kap_s)
         v = np.minimum(v_max, np.sqrt(p.react_a_lat / np.maximum(kap, 1e-3)))
         # brake to the end of the visible path (it ends at a wall or the edge of what was seen)
         rem = field.s[-1] - field.s
@@ -109,4 +114,4 @@ class ReactivePlanner:
             v[i] = min(v[i], math.sqrt(v[i + 1] ** 2 + 2.0 * 4.0 * 0.2))
         v = np.maximum(v, 1.0)
         self.last_pts = pts
-        return Reference(field, np.zeros(len(pts)), th, v, pts)
+        return Reference(field, np.zeros(len(pts)), th, kap_s, v)

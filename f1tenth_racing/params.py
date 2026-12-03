@@ -47,8 +47,9 @@ class Params:
     veh: Vehicle = Vehicle()
 
     # ---------------------------------------------------------------- control loop
-    control_hz: float = 40.0
-    latency: float = 0.025        # s: the command is applied about this long after the state was read
+    fast_hz: float = 100.0        # tracking loop (LQR + speed), same rate as the simulator physics
+    plan_hz: float = 20.0         # MPPI / LiDAR / mapping loop
+    latency: float = 0.01         # s: a command is applied about this long after the state was read
 
     # ---------------------------------------------------------------- safety geometry
     # three circles along the body cover the 0.58 x 0.31 box (radius 0.18), plus a margin
@@ -64,7 +65,7 @@ class Params:
     # ---------------------------------------------------------------- global map (practice / first lap)
     map_res: float = 0.08
     map_size: float = 400.0       # m, square, centred on the start; cropped before processing
-    map_every: int = 2            # integrate every n-th control tick
+    map_every: int = 1            # integrate every n-th planning tick
     loop_min_dist: float = 60.0   # m driven before a loop closure is accepted
     loop_close_dist: float = 1.5  # m from the start point (heading must agree)
 
@@ -77,63 +78,77 @@ class Params:
 
     # ---------------------------------------------------------------- speed profile
     v_top: float = 20.0           # hard cap on any commanded speed (simulator limit is 20)
-    a_brake: float = 7.5          # planned braking (simulator max 9.51)
-    brake_growth: float = 3.0     # 1/s: braking may make the lateral dynamics at most this unstable
-    # (hard limit on every speed command: the servo brakes 19 m/s^2 per m/s)
-    plan_brake_frac: float = 0.4  # the speed plan brakes with this share of that, the rest is reserve
-    a_accel: float = 8.0          # planned accel below v_switch (then a_max * v_switch / v)
-    steer_use: float = 0.36       # max steering angle the profile plans with (limit 0.419)
+    a_lat_max: float = 45.0       # global lateral accel cap (slip is the per-segment limit)
+    a_brake: float = 7.5          # braking the speed plan may use
+    brake_growth: float = 1e3     # 1/s: optional stability cap on planned braking (off: the LQR stabilises it)
+    plan_brake_frac: float = 1.0  # share of the braking table the plan uses
+    a_accel: float = 9.0          # accel below v_switch (then a_max * v_switch / v)
+    steer_use: float = 0.30       # max steering angle the profile plans with (limit 0.419)
     v_min_plan: float = 2.0
-    steer_rate_use: float = 1.6   # rad/s of the 3.2 rad/s servo the plan may need for curvature changes
+    steer_rate_use: float = 1.0   # rad/s of the 3.2 rad/s servo the plan may need for curvature changes
+    plan_smooth_m: float = 3.0    # m: corner speed limit = min over +- this (no bursts between corners)
+    slip_rate_use: float = 2.5    # rad/s: how fast the slip may have to build up (turn-in)
+
+    # ---------------------------------------------------------------- tracking (100 Hz)
+    lqr_q: tuple = (30.0, 30.0, 0.5, 0.05, 1.0)   # e_y, e_psi, beta, r, delta
+    lqr_r: float = 3.0
+    lqr_r_rate: float = 300.0     # weight on (u - u_prev)^2 per 10 ms: smooth steering
+    kappa_preview: float = 0.04   # s of curvature preview (steering servo lag + delay)
+    speed_preview: float = 0.10   # s
+    aff_span: float = 1.0         # m over which the profile acceleration is measured
+    k_speed: float = 2.5          # 1/s, speed error feedback
+    jerk: float = 60.0            # m/s^3, smooth acceleration changes
+    a_brake_ctrl: float = 8.5     # deceleration the speed loop may command
+    ay_env: float = 45.0          # m/s^2: steering envelope (no steering slams at speed)
 
     # ---------------------------------------------------------------- learning the limits (practice)
     seg_len: float = 5.0          # m per calibration segment
-    a_lat0: float = 11.0          # first calibration lap: lateral accel limit (m/s^2)
-    a_lat_gain: float = 1.2       # next lap without a collision: x this
-    a_lat_cap: float = 30.0
-    v_top0: float = 14.0          # first calibration lap top speed
-    v_top_step: float = 2.0
-    err_ok: float = 0.60          # m tracking error that still counts as "stable"
+    slip0: float = 0.40           # first calibration lap: steady-state slip limit (rad)
+    slip_gain: float = 1.15       # next lap without a collision: x this
+    slip_cap: float = 0.70
+    v_top0: float = 20.0          # first calibration lap top speed
+    v_top_step: float = 0.0
+    v_top_step_down: float = 2.0  # top speed cut before a failed segment
+    err_ok: float = 0.40          # m tracking error that still counts as "stable"
     clear_ok: float = 0.08        # m body clearance that still counts as "stable"
-    slip_bad: float = 0.45        # rad slip angle that counts as "unstable"
+    slip_margin: float = 0.25     # rad: actual slip above the planned one that counts as "unstable"
     fail_back: float = 12.0       # m before a failed segment that is also slowed
-    fail_factor: float = 0.82
-    race_factor: float = 0.92     # race uses this share of the proven lateral accel and top speed
-    a_lat_default: float = 9.0    # no calibration available (race with an empty folder)
-    v_top_default: float = 13.0
+    fail_factor: float = 0.85
+    race_factor: float = 0.95     # race uses this share of the proven slip limit
+    slip_default: float = 0.38    # no calibration available (race with an empty folder)
+    v_top_default: float = 20.0
 
     # ---------------------------------------------------------------- reactive (no map yet)
-    react_v_max: float = 6.0
-    react_a_lat: float = 5.0
+    react_v_max: float = 8.0
+    react_a_lat: float = 6.0
     react_free: float = 0.40      # cell must be this far from any hit to be used by the local path
     react_len: float = 14.0       # m, path length handed to MPPI
 
-    # ---------------------------------------------------------------- MPPI
-    horizon: int = 30
-    dt: float = 0.05
-    k_samples: int = 384
-    k_min: int = 128
-    k_max: int = 1024
-    solve_budget: float = 0.017   # s, K adapts to stay near this
-    policy_frac: float = 0.5      # share of samples drawn around a pure-pursuit policy
-    sigma_steer: float = 0.10
-    steer_noise_v: float = 4.0    # above this speed the steering noise shrinks like 1/v
-    sigma_v: float = 1.0
-    noise_rho: float = 0.8        # temporal correlation of the steering noise
+    # ---------------------------------------------------------------- MPPI (references of the closed loop)
+    use_mppi: bool = True
+    roll_dt: float = 0.025
+    roll_horizon: float = 1.2     # s
+    n_knots: int = 7
+    k_samples: int = 160
+    k_min: int = 48
+    k_max: int = 400
+    solve_budget: float = 0.030   # s, K adapts to stay near this
+    sigma_de: float = 0.5         # m, lateral offset noise
+    de_max: float = 1.2
+    sigma_dv: float = 4.0         # m/s, slowing noise
+    slow_frac: float = 0.3        # share of samples that try slowing down
     ess_frac: float = 0.06
-    w_line: float = 12.0          # (lateral offset - raceline offset)^2
-    w_head: float = 3.0
-    w_v_over: float = 10.0
-    w_v_under: float = 0.6
-    w_prog: float = 2.0           # reward per metre of progress at the horizon end
-    w_clear: float = 60.0
-    clear_soft: float = 0.25      # m, body clearance below which cost grows
+    w_prog: float = 2.0
+    w_err: float = 0.0
+    w_clear: float = 400.0
+    clear_soft: float = 0.15      # m, body clearance below which cost grows
     w_coll: float = 4000.0
-    w_slip: float = 20.0
-    slip_ok: float = 0.12         # rad
-    w_dsteer: float = 30.0
-    w_steer: float = 0.0
-    pp_lookahead: tuple = (0.6, 0.18)   # pure-pursuit policy: L_d = a + b * v
+    w_slip: float = 200.0
+    slip_ok: float = 0.6          # rad
+    slip_spin: float = 1.2        # rad: counted as a spin
+    w_de: float = 4.0
+    w_dde: float = 20.0
+    w_dv: float = 0.5
 
     # ---------------------------------------------------------------- recovery
     stuck_time: float = 1.2

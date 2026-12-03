@@ -1,7 +1,8 @@
 """Speed profile along the raceline: knows every corner in advance and when to brake for it.
 
 Limits, all from the simulator's own vehicle model:
-  * corner speed     sqrt(a_lat(s) / |kappa|)       a_lat(s) is what practice proved stable there
+  * slip angle       steady-state slip <= slip(s) (what practice proved stable there), and slip
+                     build-up rate on corner entry; plus a global lateral accel cap a_lat_max
   * steering         atan(L kappa) + K_us v^2 kappa <= steer_use (linear-tyre understeer)
   * acceleration     a_accel, falling as a_max * v_switch / v above v_switch
   * braking          a_brake, but never more than keeps the car directionally stable: braking moves
@@ -13,6 +14,7 @@ Forward and backward passes run twice around the closed loop so the start/finish
 import math
 
 import numpy as np
+from scipy.ndimage import minimum_filter1d
 
 
 def lateral_eig(veh, v, a):
@@ -60,11 +62,14 @@ class DecelTable:
         return float(np.interp(v, self.v, self.a))
 
 
-def speed_profile(kappa, ds, a_lat, v_top, veh, p, growth):
-    """kappa, ds, a_lat, v_top: arrays (or scalars) along the closed raceline. Returns speeds per point."""
+def speed_profile(kappa, ds, slip, v_top, veh, p, growth=None):
+    """kappa, ds, slip (steady-state slip limit), v_top: arrays (or scalars) along the closed
+    raceline. Returns speeds per point."""
+    growth = p.brake_growth if growth is None else growth
     n = len(kappa)
     ak = np.abs(kappa)
-    a_lat = np.broadcast_to(np.asarray(a_lat, float), (n,))
+    a_lat = np.full(n, float(p.a_lat_max))
+    slip = np.broadcast_to(np.asarray(slip, float), (n,))
     v_top = np.broadcast_to(np.asarray(v_top, float), (n,))
     v_lat = np.sqrt(a_lat / np.maximum(ak, 1e-4))
     room = p.steer_use - np.arctan(veh.L * ak)
@@ -78,8 +83,22 @@ def speed_profile(kappa, ds, a_lat, v_top, veh, p, growth):
     rate = vg[None, :] * (veh.L + veh.k_us * vg[None, :] ** 2) * dk[:, None]     # (n, 400)
     okv = rate <= p.steer_rate_use
     v_rate = np.where(okv.all(axis=1), veh.v_max, vg[np.argmin(okv, axis=1)] - (vg[1] - vg[0]))
-    v = np.minimum(np.minimum(np.minimum(v_lat, v_steer), v_rate), v_top)
+    # slip angle: with linear tyres the car slides ~0.017 rad per m/s^2 of lateral accel; limit the
+    # steady-state slip and how fast it has to build up (turn-in at speed)
+    from .lqr import steady_turn
+    _, bss, _ = steady_turn(veh, vg[None, :], kappa[:, None])                 # (n, 400)
+    ok_slip = np.abs(bss) <= slip[:, None]
+    dbs = np.abs(np.roll(bss, -1, 0) - np.roll(bss, 1, 0)) / np.maximum(ds + np.roll(ds, 1), 1e-3)[:, None]
+    dbs = np.maximum(dbs, np.maximum(np.roll(dbs, 1, 0), np.roll(dbs, -1, 0)))
+    ok_slip &= vg[None, :] * dbs <= p.slip_rate_use
+    v_slip = np.where(ok_slip.all(axis=1), veh.v_max, vg[np.argmin(ok_slip, axis=1)] - (vg[1] - vg[0]))
+    v = np.minimum(np.minimum(np.minimum(np.minimum(v_lat, v_steer), v_rate), v_slip), v_top)
     v = np.maximum(v, p.v_min_plan)
+    # corner complexes: no short burst of acceleration between two corners (smooth speed, no jerks)
+    if p.plan_smooth_m > 0.0:
+        k = int(round(p.plan_smooth_m / max(float(np.median(ds)), 1e-3)))
+        if k > 0:
+            v = minimum_filter1d(v, 2 * k + 1, mode="wrap")
     dec = DecelTable(veh, growth, p.a_brake, p.plan_brake_frac)
 
     def a_acc(vi):

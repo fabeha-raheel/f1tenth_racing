@@ -1,10 +1,13 @@
 """ROS 2 Jazzy node: thin wrapper around Driver. Entry point: ros2 run f1tenth_racing controller
 
 Inputs : /scan (LaserScan), /ego_racecar/odom (Odometry), /ego_racecar/collision (Bool, optional)
-Output : /drive (AckermannDriveStamped), at control_hz from a timer using the latest scan + odom.
+Output : /drive (AckermannDriveStamped) at 100 Hz from a timer (tracking loop, < 1 ms);
+         the planning loop (LiDAR, mapping, MPPI) runs at 20 Hz in its own thread.
 Mode   : F1TENTH_MODE=practice|race (default race), files in F1TENTH_DATA_DIR."""
 import math
 import os
+import sys
+import threading
 import time
 
 import numpy as np
@@ -34,8 +37,21 @@ class RacingController(Node):
         self.create_subscription(Bool, "/ego_racecar/collision", lambda m: self.driver.on_collision(m.data), 10)
         self.create_subscription(Int32, "/competition/lap_count", self.on_lap, 10)
         self._laps = 0
-        self.create_timer(1.0 / self.driver.p.control_hz, self.tick)
+        self.create_timer(1.0 / self.driver.p.fast_hz, self.tick)
         self._last_log = 0.0
+        sys.setswitchinterval(0.0005)          # the 100 Hz loop must not wait long for the GIL
+        self._planner = threading.Thread(target=self._plan_loop, daemon=True)
+        self._planner.start()
+
+    def _plan_loop(self):
+        period = 1.0 / self.driver.p.plan_hz
+        while rclpy.ok():
+            t0 = time.monotonic()
+            try:
+                self.driver.plan(t0)
+            except Exception as ex:            # never stop planning because of a bug
+                self.get_logger().error(f"planner error: {ex!r}")
+            time.sleep(max(period - (time.monotonic() - t0), 0.002))
 
     def on_odom(self, m):
         q = m.pose.pose.orientation
@@ -72,8 +88,8 @@ class RacingController(Node):
         if now - self._last_log > 5.0:
             self._last_log = now
             i = self.driver.info
-            self.get_logger().info(f"{i.get('state', '-')} v_cmd {speed:.1f} mppi {i.get('ms', 0):.0f} ms "
-                                   f"K {i.get('K', 0)}")
+            self.get_logger().info(f"{i.get('state', '-')} v {speed:.1f} (plan {i.get('vref', 0):.1f}) "
+                                   f"mppi {i.get('ms', 0):.0f} ms K {i.get('K', 0)}")
 
 
 def main():
