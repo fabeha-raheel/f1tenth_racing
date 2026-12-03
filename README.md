@@ -36,14 +36,15 @@ practice from `/scan` + `/ego_racecar/odom` and written to `F1TENTH_DATA_DIR`.
    lateral-acceleration limit and a top speed. Every 5 m segment records its worst tracking error,
    smallest body clearance (map and LiDAR), largest slip angle, and any collision. A segment that stays within
    limits is *proven* at that level. A segment that does not is capped, along with the 12 m before it where braking
-   starts. The next lap raises the level (×1.2 lateral accel, +2 m/s top speed).
+   starts. Top speed is learned per segment the same way. The next lap raises the level (×1.2 lateral
+   accel, +2 m/s top speed).
 4. Files written: `track.npz` (map, centerline, widths, raceline), `calib.json` (per-segment
    proven limits), plus human-readable `centerline.csv`, `raceline.csv`, `map.pgm` + `map.yaml`.
    A later practice run that finds these files continues calibrating instead of mapping again.
 
 ### Race (`F1TENTH_MODE=race`)
-Loads the practice files (read-only) and races from the first scan. Each segment uses 97 % of its
-proven lateral acceleration, and the top speed is that of the best clean practice lap. The car knows every
+Loads the practice files (read-only) and races from the first scan. Each segment uses 92 %
+(`race_factor`) of the lateral acceleration and top speed it proved stable in practice. The car knows every
 corner in advance from the speed profile: it brakes before corners and runs at top speed on
 straights. Live LiDAR costs in MPPI handle anything that is not in the map (obstacles).
 
@@ -123,10 +124,23 @@ python3 tools/sim_harness.py --track ../stage3_practice/tracks/monza --run pract
 python3 tools/plot_track.py /tmp/f1t_harness/monza
 ```
 
+## Results in the simulator (offline harness, pinned simulator, practice tracks)
+Practice = mapping lap + 2 calibration laps, then official runs. 3-lap totals, collisions:
+
+| track | practice laps (s) | race with practice files | race, empty folder |
+|---|---|---|---|
+| hockenheim (360 m) | 68.8 / 39.4 / 38.0, 0 coll. | 114.1 s, 0 | 152.8 s, 0 |
+| zandvoort (388 m) | 75.0 / 40.5 / 39.3, 0 coll. | 120.4 s, 0 | 163.0 s, 0 |
+| monza (446 m) | 82.7 / 41.3 / 36.0, 0 coll. | 115.1 s, 0 | 170.1 s, 0 |
+
+Repeatability (12 races over the 3 tracks, half from a start pose a third of the way round the
+lap): `race_factor` 0.92 → 0/12 with a collision, mean 118.9 s; 0.95 → 1/12, mean 117.1 s;
+0.97 → 2/9. Averages ~10 m/s, peaks ~16 m/s.
+
 ## Tuning
 Everything is in `f1tenth_racing/params.py`. Start with:
 * `v_top` (speed cap), `wall_margin` (raceline distance from walls)
 * `a_lat0`, `v_top0`, `a_lat_gain`, `v_top_step` (how aggressively practice probes)
-* `race_factor` (share of the proven limits the race uses)
+* `race_factor` (share of the proven limits the race uses; 0.95 is ~1.5 % faster but less reliable)
 * `brake_growth`, `plan_brake_frac` (braking stability margin)
 * `a_lat_default`, `v_top_default` (race without practice files)

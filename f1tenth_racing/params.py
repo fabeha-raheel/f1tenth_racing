@@ -98,7 +98,7 @@ class Params:
     slip_bad: float = 0.45        # rad slip angle that counts as "unstable"
     fail_back: float = 12.0       # m before a failed segment that is also slowed
     fail_factor: float = 0.82
-    race_factor: float = 0.97     # race uses this share of the best clean lateral accel
+    race_factor: float = 0.92     # race uses this share of the proven lateral accel and top speed
     a_lat_default: float = 9.0    # no calibration available (race with an empty folder)
     v_top_default: float = 13.0
 

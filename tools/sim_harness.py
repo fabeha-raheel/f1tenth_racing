@@ -20,11 +20,25 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 
 import gymenv  # noqa: E402
+import f1tenth_racing.driver as _drv  # noqa: E402
 from f1tenth_racing.driver import Driver  # noqa: E402
 
+# HARNESS_PARAMS='{"race_factor": 0.9}' overrides Params fields for experiments
+if os.environ.get("HARNESS_PARAMS"):
+    import json
+    _over = json.loads(os.environ["HARNESS_PARAMS"])
+    _Params = _drv.Params
 
-def run(track_dir, mode, data_dir, max_time=300.0, laps=3, period=3, delay=2, verbose=True, trace=None):
-    sim = gymenv.Sim(track_dir)
+    def _patched(*a, **k):
+        q = _Params(*a, **k)
+        for kk, vv in _over.items():
+            setattr(q, kk, vv)
+        return q
+    _drv.Params = _patched
+
+
+def run(track_dir, mode, data_dir, max_time=300.0, laps=3, period=3, delay=2, verbose=True, trace=None, start=None):
+    sim = gymenv.Sim(track_dir, start=start)
     t_log = []
     drv = Driver(mode, data_dir, log=lambda s: t_log.append(s) or (verbose and print(f"[{sim.t:7.2f}] {s}")),
                  threaded=False)
@@ -85,6 +99,7 @@ def main():
     ap.add_argument("--max-time", type=float, default=300.0)
     ap.add_argument("--laps", type=int, default=3)
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--start", nargs=3, type=float, default=None, help="start pose x y yaw (base_link)")
     a = ap.parse_args()
     name = os.path.basename(os.path.normpath(a.track))
     data = a.data or os.path.join(os.environ.get("HARNESS_OUT", "/tmp/f1t_harness"), name)
@@ -94,7 +109,7 @@ def main():
             os.makedirs(data)
             res = run(a.track, "practice", data, a.max_time, a.laps, verbose=not a.quiet)
         elif r == "race":
-            res = run(a.track, "race", data, a.max_time, a.laps, verbose=not a.quiet)
+            res = run(a.track, "race", data, a.max_time, a.laps, verbose=not a.quiet, start=a.start)
         else:
             empty = data + "_empty"
             shutil.rmtree(empty, ignore_errors=True)
