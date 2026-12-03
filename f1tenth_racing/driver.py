@@ -98,7 +98,11 @@ class Driver:
                 self.log(f"could not load track: {ex}")
             if tr is not None:
                 data = load_json(os.path.join(self.data_dir, CALIB_FILE))
-                self._use_track(tr, data)
+                try:
+                    self._use_track(tr, data)
+                except Exception as ex:          # unusable calibration: keep the track, default limits
+                    self.log(f"could not use calibration: {ex!r}")
+                    self._use_track(tr, None)
                 self.log(f"loaded track from {self.data_dir}")
         self.log(f"f1tenth_racing driver: mode={self.mode} state={self.state} data_dir={self.data_dir or '-'}")
 

@@ -10,16 +10,20 @@ import sys
 import threading
 import time
 
-import numpy as np
-import rclpy
-from ackermann_msgs.msg import AckermannDriveStamped
-from nav_msgs.msg import Odometry
-from rclpy.node import Node
-from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Bool, Int32
+# one thread per numerical library: never take CPU away from the simulator (real-time rule)
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
 
-from .driver import Driver
+import numpy as np  # noqa: E402
+import rclpy  # noqa: E402
+from ackermann_msgs.msg import AckermannDriveStamped  # noqa: E402
+from nav_msgs.msg import Odometry  # noqa: E402
+from rclpy.node import Node  # noqa: E402
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy  # noqa: E402
+from sensor_msgs.msg import LaserScan  # noqa: E402
+from std_msgs.msg import Bool, Int32  # noqa: E402
+
+from .driver import Driver  # noqa: E402
 
 
 class RacingController(Node):

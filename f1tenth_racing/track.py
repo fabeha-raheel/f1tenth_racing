@@ -199,9 +199,11 @@ class Track:
         _atomic_txt(os.path.join(folder, "raceline.csv"),
                     np.column_stack([self.race_xy, self.vref, self.kappa]), "x_m,y_m,v_mps,kappa_radpm")
         _write_pgm(os.path.join(folder, "map.pgm"), self.free_mask)
-        with open(os.path.join(folder, "map.yaml"), "w") as f:
+        tmp = os.path.join(folder, "map.yaml.tmp")
+        with open(tmp, "w") as f:
             f.write(f"image: map.pgm\nresolution: {self.res}\norigin: [{self.x0}, {self.y0}, 0.0]\n"
                     "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n")
+        os.replace(tmp, os.path.join(folder, "map.yaml"))
         if extra:
             save_json(os.path.join(folder, "track_info.json"), extra)
 

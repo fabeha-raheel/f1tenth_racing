@@ -3,7 +3,7 @@
 practice (writable data folder), race (practice files), race-empty (no files).
 
     pip install -e <f1tenth_gym checkout at ec3b1a4>     # once, in a venv
-    python3 tools/sim_harness.py --track ../stage3_practice/tracks/monza --run practice race race-empty
+    HARNESS_OUT=<folder> python3 tools/sim_harness.py --track <stage3_practice>/tracks/monza --run practice race race-empty
 
 The car starts at the track's START pose; a run ends after 3 timed laps, a 300 s cap, or --max-time.
 """
@@ -109,7 +109,10 @@ def main():
     ap.add_argument("--start", nargs=3, type=float, default=None, help="start pose x y yaw (base_link)")
     a = ap.parse_args()
     name = os.path.basename(os.path.normpath(a.track))
-    data = a.data or os.path.join(os.environ.get("HARNESS_OUT", "/tmp/f1t_harness"), name)
+    out = os.environ.get("HARNESS_OUT", "")
+    if not (a.data or out):
+        ap.error("give --data <folder> or set HARNESS_OUT")
+    data = a.data or os.path.join(out, name)
     for r in a.run:
         if r == "practice":
             shutil.rmtree(data, ignore_errors=True)
