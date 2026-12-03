@@ -31,24 +31,39 @@ class Tracker:
     # ------------------------------------------------------------------ reference errors
     def errors(self, ref, x, y, yaw, beta, v, de=0.0, dv=0.0):
         """Returns dict of arrays: ok, idx, s, e (offset from line + de), epsi, kappa (preview),
-        vref (preview, + dv), aff (profile acceleration ahead)."""
+        vref (preview, + dv), aff (profile acceleration ahead).
+
+        Everything is interpolated at the car's continuous position along the line: with the
+        nearest sample alone, the heading reference would jump by kappa * ds every 0.2 m and the
+        LQR would turn each jump into a steering spike."""
         p = self.p
         idx, s, e, ok = ref.field.lookup(x, y)
+        f = ref.field
         n = ref.N
-        ds = ref.ds
+        q = idx + (s - f.s[idx]) / f.ds[idx]          # continuous index of the car
 
-        def ahead(dist):
-            k = np.maximum(np.round(dist / ds), 0).astype(np.int64)
-            return (idx + k) % n if ref.closed else np.minimum(idx + k, n - 1)
+        def at(arr, qq, angle=False):
+            fl = np.floor(qq)
+            w = qq - fl
+            i0 = fl.astype(np.int64)
+            if ref.closed:
+                i0 = i0 % n
+                i1 = (i0 + 1) % n
+            else:
+                i0 = np.clip(i0, 0, n - 1)
+                i1 = np.minimum(i0 + 1, n - 1)
+            a0, a1 = arr[i0], arr[i1]
+            return a0 + w * (wrap(a1 - a0) if angle else (a1 - a0))
 
-        e_rel = e - ref.alpha[idx] - de
-        epsi = wrap(yaw - ref.psi_world(idx))
         vv = np.maximum(v, 0.5)
-        kap = ref.kappa[ahead(vv * p.kappa_preview)]
-        i_v = ahead(vv * p.speed_preview)
-        i_v2 = ahead(vv * p.speed_preview + p.aff_span)
-        vr = ref.vref[i_v]
-        vr2 = ref.vref[i_v2]
+        dq = 1.0 / ref.ds
+        e_rel = e - at(ref.alpha, q) - de
+        psi = at(ref.psi_r, q, angle=True)
+        fr = f.raster.frame
+        epsi = wrap(yaw - psi - (0.0 if fr is None else fr[2]))
+        kap = at(ref.kappa, q + vv * p.kappa_preview * dq)
+        vr = at(ref.vref, q + vv * p.speed_preview * dq)
+        vr2 = at(ref.vref, q + (vv * p.speed_preview + p.aff_span) * dq)
         aff = (vr2 * vr2 - vr * vr) / (2.0 * p.aff_span)
         return dict(ok=ok, idx=idx, s=s, e=e_rel, epsi=epsi, kappa=kap,
                     vref=np.maximum(vr + dv, 0.0), aff=aff)

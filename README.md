@@ -146,16 +146,23 @@ Practice = mapping lap + 2 calibration laps, then official runs. Lap times in s,
 
 | track | practice laps | race with practice files | race, empty folder |
 |---|---|---|---|
-| hockenheim (360 m) | 58.6 / 30.3 / 29.3 | 29.8 / 29.6 / 29.3 = **88.7 s**, 0 coll. | 119.1 s, 0 coll. |
-| zandvoort (388 m) | 64.2 / 29.1 / 27.6 | 28.5 / 27.9 / 27.9 = **84.3 s**, 0 coll. | 122.7 s, 0 coll. |
-| monza (446 m) | 66.8 / 30.5 / 29.4 | 30.3 / 29.6 / 29.6 = **89.4 s**, 0 coll. | 127.8 s, 0 coll. |
+| hockenheim (360 m) | 58.9 / 29.3 / 28.1 | 29.0 / 28.4 / 28.4 = **85.7 s**, 0 coll. | 117.8 s, 0 coll. |
+| zandvoort (388 m) | 64.1 / 28.5 / 27.0 | 28.0 / 27.3 / 27.3 = **82.6 s**, 0 coll. | 122.7 s, 0 coll. |
+| monza (446 m) | 66.9 / 30.1 / 29.0 | 29.8 / 29.2 / 29.2 = **88.1 s**, 0 coll. | 126.3 s, 0 coll. |
 
 Repeatability: 12 races over the 3 tracks (half from a start pose a third of the way round the
-lap): **0/12 with a collision, mean 3-lap total 87.2 s**. The previous controller (MPPI directly
-on steering/speed, 40 Hz) averaged 118.9 s in the same test.
+lap): **0/12 with a collision, mean 3-lap total 85.1 s**, spread under 0.7 s per track. The
+previous controller (MPPI directly on steering/speed, 40 Hz) averaged 118.9 s in the same test.
 
-Tracking: lateral error ~3 cm median, ~0.2 m p99. Top speed 20 m/s (the simulator's limit), average
-~14.5 m/s. With the 20 m/s cap, these tracks cannot go much below ~20–23 s even with unlimited cornering.
+![Monza lap: previous vs new controller](docs/old_vs_new_monza.png)
+
+Same Monza lap, previous controller vs this one: long clean acceleration and braking ramps, and
+steering without the overshoot rebounds at corner exits. At a 26 % faster pace, steering activity
+(RMS of the command minus its 0.3 s average) is 13.4 vs 10.8 mrad and the 95th-percentile jerk 25
+vs 24 m/s³. At the previous controller's pace the new one steers more smoothly (9.6 mrad).
+
+Top speed is 20 m/s (the simulator's limit), average ~14.5 m/s. With the 20 m/s cap, these tracks
+cannot go much below ~20–23 s per lap even with unlimited cornering.
 
 ## Tuning
 Everything is in `f1tenth_racing/params.py`. Start with:

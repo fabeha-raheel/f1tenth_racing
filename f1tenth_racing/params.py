@@ -90,14 +90,14 @@ class Params:
     slip_rate_use: float = 2.5    # rad/s: how fast the slip may have to build up (turn-in)
 
     # ---------------------------------------------------------------- tracking (100 Hz)
-    lqr_q: tuple = (30.0, 30.0, 0.5, 0.05, 1.0)   # e_y, e_psi, beta, r, delta
+    lqr_q: tuple = (5.0, 15.0, 2.0, 1.0, 1.0)    # e_y, e_psi, beta, r, delta (beta, r: damp the yaw mode)
     lqr_r: float = 3.0
     lqr_r_rate: float = 300.0     # weight on (u - u_prev)^2 per 10 ms: smooth steering
-    kappa_preview: float = 0.04   # s of curvature preview (steering servo lag + delay)
+    kappa_preview: float = 0.10   # s of curvature preview (servo lag + delay + yaw/slip build-up)
     speed_preview: float = 0.10   # s
     aff_span: float = 1.0         # m over which the profile acceleration is measured
     k_speed: float = 2.5          # 1/s, speed error feedback
-    jerk: float = 40.0            # m/s^3, smooth acceleration changes
+    jerk: float = 30.0            # m/s^3, smooth acceleration changes
     a_brake_ctrl: float = 8.5     # deceleration the speed loop may command
     ay_env: float = 45.0          # m/s^2: steering envelope (no steering slams at speed)
 
@@ -109,7 +109,7 @@ class Params:
     v_top0: float = 20.0          # first calibration lap top speed
     v_top_step: float = 0.0
     v_top_step_down: float = 2.0  # top speed cut before a failed segment
-    err_ok: float = 0.40          # m tracking error that still counts as "stable"
+    err_ok: float = 0.55          # m tracking error that still counts as "stable"
     clear_ok: float = 0.08        # m body clearance that still counts as "stable"
     slip_margin: float = 0.25     # rad: actual slip above the planned one that counts as "unstable"
     fail_back: float = 12.0       # m before a failed segment that is also slowed
@@ -149,6 +149,8 @@ class Params:
     w_de: float = 4.0
     w_dde: float = 20.0
     w_dv: float = 0.5
+    de_rate: float = 1.5          # m/s: how fast the lateral offset the tracker sees may change
+    dv_rate: float = 15.0         # m/s^2: same for the speed offset
 
     # ---------------------------------------------------------------- recovery
     stuck_time: float = 1.2

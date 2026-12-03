@@ -55,6 +55,8 @@ class Driver:
         self.plan_obj = None        # latest MPPI offsets
         self._pending = None        # (plan, time it becomes available)
         self.a_cmd = 0.0
+        self.de_f = 0.0             # rate-limited MPPI offsets used by the tracker
+        self.dv_f = 0.0
         self.off_line = False
         self._lap_done = None
 
@@ -191,6 +193,10 @@ class Driver:
         de = dv = 0.0
         if self.plan_obj is not None and now - self.plan_obj.t0 < 0.5:
             de, dv = self.plan_obj.at(now)
+        # MPPI updates at 20 Hz: move the offsets the tracker sees smoothly, never in steps
+        self.de_f += float(np.clip(de - self.de_f, -p.de_rate * dt, p.de_rate * dt))
+        self.dv_f += float(np.clip(dv - self.dv_f, -p.dv_rate * dt, p.dv_rate * dt))
+        de, dv = self.de_f, self.dv_f
         err = None
         if ref is not None:
             err = self._errors(ref, x0, de, dv)
