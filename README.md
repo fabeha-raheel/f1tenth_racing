@@ -1,69 +1,132 @@
-# stage3_mppi
+# f1tenth_racing
 
-## Official run
-- Package: `stage3_mppi`
-- Entry point: `ros2 run stage3_mppi controller` (no arguments)
-- Start: publishes a drive command with the first scan (and a 1 m/s watchdog if no scan arrives), so the car moves within about 1 s.
+ROS 2 Jazzy (`ament_python`) controller for the CIE-KFUPM F1TENTH **Stage 3 hidden-track** challenge.
 
-## What it does
-- **Practice** (`F1TENTH_MODE=practice`): lap 0 is driven reactively from LiDAR (MPPI along a free-space ridge path) while the path and the free space left/right are recorded. At lap_count 1 it saves `line_safe.csv`, then (background thread) `line_opt.csv`. Laps 2-3 follow the lines at rising speed scale and `calib.json` stores the best collision-free scale and line.
-- **Official run** (`F1TENTH_MODE=race`): loads the files from `F1TENTH_DATA_DIR`, follows the line with MPPI plus a live LiDAR collision/clearance cost. Empty or unreadable folder -> reactive driving.
-- Stuck for 1.5 s -> short reverse. After a collision the speed is cut and recovers.
-- Only `F1TENTH_DATA_DIR` (practice) is written (`line_safe.csv`, `line_opt.csv`, `calib.json`, `crash_spots.json`). No map, no bundled track data, no downloads, no `/map`.
+```bash
+ros2 run f1tenth_racing controller        # no arguments
+```
 
-## Reactive path (lap 0 and fallback, `reactive.py`)
-Shortest clearance-weighted path (Dijkstra on a 0.2 m copy of the local costmap) through the free space the
-LiDAR actually saw, to the farthest reachable cell. It turns into sharp 90-degree corners instead of walking
-into the outer wall. The old greedy ridge walk (now refusing to step through walls) is the fallback.
+| | |
+|---|---|
+| Package / executable | `f1tenth_racing` / `controller` |
+| Subscribes | `/scan`, `/ego_racecar/odom`, `/ego_racecar/collision` (optional), `/competition/lap_count` (log only) |
+| Publishes | `/drive` (`AckermannDriveStamped`, steering in rad, speed in m/s) at 40 Hz |
+| Environment | `F1TENTH_MODE=practice\|race` (default `race`), `F1TENTH_DATA_DIR` |
+| Dependencies | `rclpy`, `sensor_msgs`, `nav_msgs`, `std_msgs`, `ackermann_msgs`, `python3-numpy`, `python3-scipy` |
+| Maximum speed requested | `Params.v_top` = **20 m/s** (the simulator's limit). Practice raises the top speed lap by lap from `v_top0` = 14 m/s; the race uses what practice proved. Lower `v_top` if a speed cap is announced. |
 
-## Wall safety and collision recovery (any line following)
-- **Wall guard (LiDAR centering):** side walls within `wall_look` + 0.35 s of travel are measured from the scan.
-  Closer than `wall_safe` on one side -> steering is pushed away (`wall_k` rad per m) and speed drops;
-  walls close on both sides -> steer to the middle. Inactive when both walls are far, so it costs no lap time.
-- **Rejoin:** after a collision, a reverse, or a heading error above `rejoin_he`, the car follows the LiDAR
-  centre path (biased towards the saved line's direction) at `rejoin_v` until it is within `rejoin_ok_dist`
-  and `rejoin_ok_he` of the line, then hands back to the speed planner.
-- **Contact = stop pushing:** any collision (or a collision flag still set, up to 4 s) starts the reverse
-  sequence at once, at any speed: brake, back out straight, then turn. Driving on while touching the wall
-  is what turned one contact into a burst of collisions.
-- **MPPI hand-over:** with the speed planner, MPPI takes over from Stanley only when the LiDAR shows the line
-  itself blocked and the car is below `mppi_max_v`; at speed the car brakes on the line instead.
-- **Reverse recovery:** also starts after `rev_stuck_time` s stuck.
-  Backs out straight first, then swings the nose towards the line direction. Repeats at the same spot
-  alternate: steer, straight and longer, other way, straight and longer.
-- **High-speed stability:** Stanley steers for the pose predicted `steer_latency` s ahead and damps the
-  yaw-rate error (`yaw_damp`); with a heading error above `unsettled_he` it brakes instead of handing a fast
-  car to MPPI (rejoin only starts below `rejoin_max_v`).
-- **Crash spots:** each crash (at most one per 2 s) slows only the stretch `zone_back` m before to `zone_fwd` m
-  after it (grip x`zone_factor`, floor `zone_min`). Practice writes them to `crash_spots.json` in
-  `F1TENTH_DATA_DIR`; the race loads them. From the `global_cut_after`-th race crash on, the whole-lap
-  corner speed is also cut by `global_cut`. A practice lap with up to `calib_incidents_ok` crash still counts
-  for calibration (its spot is slowed instead).
+Nothing about any track is bundled. Everything the race uses is learned by this controller during
+practice from `/scan` + `/ego_racecar/odom` and written to `F1TENTH_DATA_DIR`.
 
-## Race speed planner (`stage3_mppi/speedplan.py`, on by default)
-Drives like a racer who has memorised the track: full speed on straights, brakes early for corners.
-- **Profile (built once at start-up, ~3 ms):** curvature of the saved line over a 1 m chord -> corner speed
-  `sqrt(a_lat * scale^2 / |kappa|)` capped at `v_max_line` -> forward pass (acceleration) and backward pass
-  (braking), both around the closed loop, with a friction ellipse so less braking/accel is assumed mid-corner.
-  The calibrated practice `scale` now scales corner grip only; straights always reach `v_max_line`.
-  Speeds stored in the CSV are ignored (geometry only).
-- **Lookup (every scan):** nearest waypoint of the car + `v * plan_latency` ahead -> profile speed.
-  Because the backward pass is in the profile, braking starts as far before a corner as needed.
-- **LiDAR safety:** the next `plan_check_dist` m of the line are checked against the scan; a hit within
-  `plan_line_clear` of the line caps the speed to stop `plan_stop_margin` before it. The free distance is
-  never larger than the LiDAR range. A short constant-steering arc check (`plan_near_dist`) guards the near field.
-- **Fallbacks kept:** line or near arc blocked -> MPPI on the line with the profile speeds (capped by the
-  LiDAR stopping speed); off the line / no files -> reactive ridge MPPI; stuck -> reverse; collision -> speed cut.
-- Used for practice laps 1-3 as well, so calibration tests the same driving as the race.
-- `speed_planner = False` restores the old behaviour.
+## How it drives
 
-Main knobs: `v_max_line`, `a_lat`, `plan_a_dec`, `plan_latency`, `plan_brake`.
+### Practice (`F1TENTH_MODE=practice`)
+1. **Mapping lap.** The car drives from the LiDAR alone: a clearance-weighted shortest path
+   (Dijkstra) through the free space it can see, tracked by MPPI at up to 6 m/s. Every scan is
+   added to a global occupancy grid (0.08 m, hit/free counters) using odometry.
+2. **Loop closure.** When the car crosses its own start gate after 60 m or more, a background thread builds
+   the track:
+   * **map → free space**: observed-free cells not near a LiDAR hit, connected to the driven path.
+   * **centerline + widths**: the driven loop is repeatedly moved to the middle between the walls
+     measured along its normals on the map. The result is a smoothed centerline with left/right widths.
+   * **raceline**: minimum-curvature offsets from the centerline (plus a small length term), kept
+     `wall_margin` away from the walls. It is solved as a box-constrained QP with ADMM (≈0.3 s for a 450 m track).
+   * **speed profile** (see below).
+3. **Calibration laps.** The car races the raceline while testing how fast it can go. Each lap uses a
+   lateral-acceleration limit and a top speed. Every 5 m segment records its worst tracking error,
+   smallest body clearance (map and LiDAR), largest slip angle, and any collision. A segment that stays within
+   limits is *proven* at that level. A segment that does not is capped, along with the 12 m before it where braking
+   starts. The next lap raises the level (×1.2 lateral accel, +2 m/s top speed).
+4. Files written: `track.npz` (map, centerline, widths, raceline), `calib.json` (per-segment
+   proven limits), plus human-readable `centerline.csv`, `raceline.csv`, `map.pgm` + `map.yaml`.
+   A later practice run that finds these files continues calibrating instead of mapping again.
 
-## Trackers
-`params.tracker`: `hybrid` (default) = Stanley with curvature feed-forward on the saved line, MPPI takes over when the LiDAR shows the arc ahead is blocked; `stanley`; `mppi`. Practice calibrates with the same tracker. The fastest collision-free practice lap decides which saved line (`safe`/`opt`) and speed scale the official run uses.
+### Race (`F1TENTH_MODE=race`)
+Loads the practice files (read-only) and races from the first scan. Each segment uses 97 % of its
+proven lateral acceleration, and the top speed is that of the best clean practice lap. The car knows every
+corner in advance from the speed profile: it brakes before corners and runs at top speed on
+straights. Live LiDAR costs in MPPI handle anything that is not in the map (obstacles).
+
+* **Empty or unreadable data folder:** it maps on lap 1 like practice, then races with default
+  limits (`a_lat_default`, `v_top_default`).
+* **Map does not match the LiDAR** (fewer than half the returns on known walls for 10 checks): it
+  discards the map and maps again.
+* **Stuck for 1.2 s:** reverses briefly, then carries on.
+
+## Vehicle model (the simulator's, exactly)
+The competition simulator (`f1tenth_gym` dev-jax `ec3b1a4`, `f1tenth_gym_ros` `2c01981`) uses the
+single-track dynamic model with **linear tyres** and these servos. All of them are reproduced in `vehicle.py`:
+
+| | value |
+|---|---|
+| mass, yaw inertia | 3.74 kg, 0.04712 kg m² |
+| lf, lr, CoG height | 0.15875, 0.17145, 0.074 m |
+| μ, C_Sf, C_Sr | 1.0489, 4.718, 5.4562 |
+| steering | ±0.4189 rad, P servo gain 38.2 1/s, rate ≤ 3.2 rad/s |
+| speed | P servo: 4.755 1/s accelerating, 19.02 1/s braking, \|a\| ≤ 9.51, drive force falls off above 7.319 m/s |
+| odometry | rear-axle pose, CoG velocity (vx, vy) and yaw rate; LiDAR 0.275 m ahead of the rear axle |
+
+MPPI integrates the lateral (β, r) dynamics with implicit Euler. That is stable at the 50 ms MPPI step and exact
+in steady state. The servos are integrated exactly, including the saturated phase.
+
+Two properties of this model drive the design:
+* **No friction limit.** Linear tyres never saturate, so cornering speed is limited by the steering
+  angle (with understeer, K_us = 0.0028 rad per m/s²), by how fast the steering can change, and by
+  what practice proves stable. It is not limited by a friction circle.
+* **Braking destabilises the car.** Braking moves load to the front axle and the linear model becomes
+  oversteering. Above ≈4 m/s² of braking at 10+ m/s the lateral dynamics diverge, and the simulator car
+  spins. So the controller **never commands more braking than keeps the lateral eigenvalues below
+  `brake_growth`**: the speed command is floored at `v − a_stable(v)/19.02`. The speed plan brakes with only
+  `plan_brake_frac` of that, leaving the rest as reserve.
+
+## MPPI
+`mppi.py`: 30 steps × 50 ms (1.5 s), about 400–1000 samples (adapted to a 17 ms budget), numpy only.
+* Half the samples are open-loop (warm start + correlated noise). The other half come from a pure-pursuit policy
+  on the raceline with understeer feed-forward plus noise. The update is the weighted mean of the controls
+  actually applied.
+* Cost: offset from the raceline, heading, speed against the profile (over-speed weighted more),
+  clearance from the map distance field and the live LiDAR distance field (three body circles),
+  slip angle, steering rate, minus progress. Hitting something ends a sample's progress.
+* All lookups (nearest centerline point, clearance) are O(1) raster lookups, precomputed with a
+  Euclidean distance transform.
+
+## Speed profile
+`speed.py`, per raceline point: `min(sqrt(a_lat(s)/|κ|), steering-angle limit, steering-rate limit, v_top)`,
+then forward (acceleration, falling above v_switch) and backward (stable braking) passes around the closed
+loop.
+
+## Files
+```
+f1tenth_racing/
+  controller.py   ROS node (timer at 40 Hz)          driver.py      state machine (ROS-free)
+  params.py       every number                        vehicle.py     dynamic single-track model
+  mppi.py         MPPI                                speed.py       speed profile, stable braking
+  mapping.py      global map, loop closure            track.py       centerline, widths, raceline, Track
+  calibration.py  per-segment limit learning          reactive.py    LiDAR path for the mapping lap
+  lidar.py        local LiDAR distance field          raster.py      raster + path-field lookups
+tools/
+  sim_harness.py  run practice / race / race-empty against the real simulator offline (no ROS)
+  gymenv.py       builds the simulator exactly like gym_bridge.py
+  plot_track.py   render a data folder (map, centerline, raceline coloured by speed)
+```
+
+## Testing
+On the platform, use `stage3_practice/run_like_platform.sh`:
+```bash
+./run_like_platform.sh practice   "ros2 run f1tenth_racing controller"
+./run_like_platform.sh race       "ros2 run f1tenth_racing controller"
+./run_like_platform.sh race-empty "ros2 run f1tenth_racing controller"
+```
+Offline (no ROS), with the pinned `f1tenth_gym` installed in a venv:
+```bash
+python3 tools/sim_harness.py --track ../stage3_practice/tracks/monza --run practice race race-empty
+python3 tools/plot_track.py /tmp/f1t_harness/monza
+```
 
 ## Tuning
-All numbers are in `stage3_mppi/params.py`. Check first: `tracker`, `stanley_k`, `steer_max`, `wheelbase`, `v_max`, `v_max_line`, `a_lat`, `plan_a_dec`, `line_margin`, `car_radius`.
-
-## Offline test (no ROS)
-`python3 tools/offline_sim.py --obstacles`
+Everything is in `f1tenth_racing/params.py`. Start with:
+* `v_top` (speed cap), `wall_margin` (raceline distance from walls)
+* `a_lat0`, `v_top0`, `a_lat_gain`, `v_top_step` (how aggressively practice probes)
+* `race_factor` (share of the proven limits the race uses)
+* `brake_growth`, `plan_brake_frac` (braking stability margin)
+* `a_lat_default`, `v_top_default` (race without practice files)

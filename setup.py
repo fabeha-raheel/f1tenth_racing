@@ -1,10 +1,10 @@
 from setuptools import setup
 
-package = "stage3_mppi"
+package = "f1tenth_racing"
 
 setup(
     name=package,
-    version="0.1.0",
+    version="1.0.0",
     packages=[package],
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package]),
@@ -14,7 +14,7 @@ setup(
     zip_safe=True,
     maintainer="team",
     maintainer_email="team@example.com",
-    description="Stage 3 controller: LiDAR MPPI, learns the track in practice, races a raceline",
+    description="F1TENTH Stage 3 racing controller: maps the track in practice, min-curvature raceline, dynamic-bicycle MPPI",
     license="MIT",
-    entry_points={"console_scripts": ["controller = stage3_mppi.controller:main"]},
+    entry_points={"console_scripts": ["controller = f1tenth_racing.controller:main"]},
 )

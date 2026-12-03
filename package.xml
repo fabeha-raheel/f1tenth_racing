@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <package format="3">
-  <name>stage3_mppi</name>
-  <version>0.1.0</version>
-  <description>Stage 3 controller: LiDAR MPPI, learns the track in practice, races a raceline</description>
+  <name>f1tenth_racing</name>
+  <version>1.0.0</version>
+  <description>F1TENTH Stage 3 racing controller: maps the track in practice, min-curvature raceline, dynamic-bicycle MPPI</description>
   <maintainer email="team@example.com">team</maintainer>
   <license>MIT</license>
 
