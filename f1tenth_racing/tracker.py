@@ -6,7 +6,6 @@ Speed   : acceleration feed-forward from the speed profile + P on the speed erro
           turned into the speed command the simulator's P speed servo needs to produce it
           (v_cmd = v + a / kp, kp = 4.755 accelerating, 19.02 braking).
 """
-import math
 
 import numpy as np
 

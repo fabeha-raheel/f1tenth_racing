@@ -83,10 +83,10 @@ class Params:
     brake_growth: float = 1e3     # 1/s: optional stability cap on planned braking (off: the LQR stabilises it)
     plan_brake_frac: float = 1.0  # share of the braking table the plan uses
     a_accel: float = 9.0          # accel below v_switch (then a_max * v_switch / v)
-    steer_use: float = 0.30       # max steering angle the profile plans with (limit 0.419)
+    steer_use: float = 0.32       # max steering angle the profile plans with (limit 0.419)
     v_min_plan: float = 2.0
     steer_rate_use: float = 1.0   # rad/s of the 3.2 rad/s servo the plan may need for curvature changes
-    plan_smooth_m: float = 3.0    # m: corner speed limit = min over +- this (no bursts between corners)
+    plan_smooth_m: float = 2.0    # m: corner speed limit = min over +- this (no bursts between corners)
     slip_rate_use: float = 2.5    # rad/s: how fast the slip may have to build up (turn-in)
 
     # ---------------------------------------------------------------- tracking (100 Hz)
@@ -97,13 +97,13 @@ class Params:
     speed_preview: float = 0.10   # s
     aff_span: float = 1.0         # m over which the profile acceleration is measured
     k_speed: float = 2.5          # 1/s, speed error feedback
-    jerk: float = 60.0            # m/s^3, smooth acceleration changes
+    jerk: float = 40.0            # m/s^3, smooth acceleration changes
     a_brake_ctrl: float = 8.5     # deceleration the speed loop may command
     ay_env: float = 45.0          # m/s^2: steering envelope (no steering slams at speed)
 
     # ---------------------------------------------------------------- learning the limits (practice)
     seg_len: float = 5.0          # m per calibration segment
-    slip0: float = 0.40           # first calibration lap: steady-state slip limit (rad)
+    slip0: float = 0.45           # first calibration lap: steady-state slip limit (rad)
     slip_gain: float = 1.15       # next lap without a collision: x this
     slip_cap: float = 0.70
     v_top0: float = 20.0          # first calibration lap top speed
@@ -115,7 +115,7 @@ class Params:
     fail_back: float = 12.0       # m before a failed segment that is also slowed
     fail_factor: float = 0.85
     race_factor: float = 0.95     # race uses this share of the proven slip limit
-    slip_default: float = 0.38    # no calibration available (race with an empty folder)
+    slip_default: float = 0.42    # no calibration available (race with an empty folder)
     v_top_default: float = 20.0
 
     # ---------------------------------------------------------------- reactive (no map yet)
